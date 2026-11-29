@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from langchain_core.messages import (
@@ -137,6 +138,10 @@ class WeatherChatbot:
             secret_val = raw_key.get_secret_value() if hasattr(raw_key, "get_secret_value") else str(raw_key)
             if secret_val:
                 secrets.append(secret_val)
+        for env_name in ("XAI_API_KEY", "OPENWEATHER_API_KEY"):
+            env_val = os.getenv(env_name, "").strip()
+            if env_val:
+                secrets.append(env_val)
         return secrets
 
     def _execute_tool_call(

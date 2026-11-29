@@ -98,7 +98,7 @@ _OFF_TOPIC_PATTERNS: tuple[re.Pattern[str], ...] = (
     ),
     re.compile(
         r"\b(debug|refactor|compile|syntax\s+error|python|javascript|typescript|"
-        r"java|c\+\+|sql|html|css)\b",
+        r"java\s+(?:code|program|script|class|error|exception|app)|c\+\+|sql|html|css)\b",
         re.IGNORECASE,
     ),
     re.compile(
@@ -308,5 +308,10 @@ def sanitize_output(text: str, secrets: Iterable[str] = ()) -> str:
         if isinstance(secret, str) and len(secret) >= 6:
             sanitized = sanitized.replace(secret, "[REDACTED]")
 
-    sanitized = re.sub(r"(appid=)[^&\s]+", r"\1[REDACTED]", sanitized, flags=re.IGNORECASE)
+    sanitized = re.sub(
+        r"((?:appid|api_key|xai_api_key)=)[^&\s]+",
+        r"\1[REDACTED]",
+        sanitized,
+        flags=re.IGNORECASE,
+    )
     return sanitized.strip()

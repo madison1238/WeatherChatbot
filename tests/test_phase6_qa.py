@@ -134,7 +134,11 @@ class TestPhase6EdgeCases(unittest.TestCase):
         bot = MagicMock()
         limiter = SessionRateLimiter(max_requests=10)
 
-        def fake_chat(_prompt: str, history: list[dict[str, str]] | None = None) -> ChatResponse:
+        def fake_chat(
+            _prompt: str,
+            history: list[dict[str, str]] | None = None,
+            **_kwargs: object,
+        ) -> ChatResponse:
             limiter.check_and_record()
             turn = 1 if not history else 2
             return ChatResponse(reply=f"Weather reply turn {turn}.")

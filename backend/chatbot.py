@@ -23,7 +23,12 @@ from backend.security import (
     validate_tool_call,
     validate_user_input,
 )
-from backend.tools import AUTHORIZED_TOOLS, TOOL_REGISTRY
+from backend.tools import (
+    AUTHORIZED_TOOLS,
+    TOOL_REGISTRY,
+    normalize_units,
+    weather_units_context,
+)
 
 MODEL_NAME = "grok-4.7"
 DEFAULT_TEMPERATURE = 0.2
@@ -111,9 +116,19 @@ class WeatherChatbot:
         self,
         user_message: str,
         history: list[dict[str, str]] | None = None,
+        *,
+        units: str = "imperial",
     ) -> list[BaseMessage]:
         """Construct the message list with system prompt, bounded history, and user query."""
-        messages: list[BaseMessage] = [SystemMessage(content=SYSTEM_PROMPT)]
+        selected_units = normalize_units(units)
+        system_content = SYSTEM_PROMPT
+        if selected_units == "metric":
+            system_content = (
+                f"{SYSTEM_PROMPT}\n\n"
+                "Current user unit preference: Metric — present temperatures in Celsius (°C) "
+                "and wind speeds in meters per second (m/s). Tool results are already in metric units."
+            )
+        messages: list[BaseMessage] = [SystemMessage(content=system_content)]
 
         if history:
             recent_history = history[-self._max_history_messages :]
@@ -235,6 +250,8 @@ class WeatherChatbot:
         self,
         user_message: str,
         history: list[dict[str, str]] | None = None,
+        *,
+        units: str = "imperial",
     ) -> ChatResponse:
         """Process a user message through security checks and Grok 4.7 orchestration."""
         input_check = validate_user_input(user_message, history=history)
@@ -251,90 +268,92 @@ class WeatherChatbot:
                 error=quota_check.reason,
             )
 
+        selected_units = normalize_units(units)
         safe_message = input_check.sanitized_input or user_message.strip()
-        messages = self._build_messages(safe_message, history=history)
+        messages = self._build_messages(safe_message, history=history, units=selected_units)
         tool_calls_made: list[str] = []
         tool_results: list[dict[str, Any]] = []
         seen_calls: set[tuple[str, str]] = set()
         remaining_tool_budget = self._max_tool_calls
         known_secrets = self._get_known_secrets()
 
-        while True:
-            try:
-                ai_message = self._llm_with_tools.invoke(messages)
-            except Exception:
-                return ChatResponse(
-                    reply=(
-                        "I'm sorry, I encountered an error communicating with the AI service. "
-                        "Please try again in a moment."
-                    ),
-                    tool_calls_made=tool_calls_made,
-                    tool_results=tool_results,
-                    error="AI model invocation failed.",
-                )
-
-            messages.append(ai_message)
-            pending_calls = getattr(ai_message, "tool_calls", None) or []
-
-            if not pending_calls:
-                reply_text = sanitize_output(
-                    _extract_text_content(getattr(ai_message, "content", "")),
-                    secrets=known_secrets,
-                )
-                if not reply_text:
-                    reply_text = "I'm sorry, I couldn't generate a weather response. Please try again."
-                return ChatResponse(
-                    reply=reply_text,
-                    tool_calls_made=tool_calls_made,
-                    tool_results=tool_results,
-                )
-
-            if remaining_tool_budget <= 0:
-                return ChatResponse(
-                    reply=(
-                        "I reached the maximum number of weather tool lookups allowed for a single "
-                        "request. Please ask a more specific weather question."
-                    ),
-                    tool_calls_made=tool_calls_made,
-                    tool_results=tool_results,
-                    error="Tool execution limit reached.",
-                )
-
-            for tool_call in pending_calls:
-                if remaining_tool_budget <= 0:
-                    break
-                remaining_tool_budget -= 1
-
-                tool_name = str(tool_call.get("name", ""))
-                tool_call_id = str(tool_call.get("id") or f"call_{tool_name}")
-                raw_args = tool_call.get("args")
-                city_key = (
-                    str(raw_args.get("city", "")).strip().lower()
-                    if isinstance(raw_args, dict)
-                    else ""
-                )
-                dedup_key = (tool_name, city_key)
-
-                if city_key and dedup_key in seen_calls:
-                    messages.append(
-                        ToolMessage(
-                            content=json.dumps(
-                                {
-                                    "status": "error",
-                                    "error": "Duplicate weather lookup skipped; use the data already retrieved.",
-                                }
-                            ),
-                            tool_call_id=tool_call_id,
-                            name=tool_name,
-                        )
+        with weather_units_context(selected_units):
+            while True:
+                try:
+                    ai_message = self._llm_with_tools.invoke(messages)
+                except Exception:
+                    return ChatResponse(
+                        reply=(
+                            "I'm sorry, I encountered an error communicating with the AI service. "
+                            "Please try again in a moment."
+                        ),
+                        tool_calls_made=tool_calls_made,
+                        tool_results=tool_results,
+                        error="AI model invocation failed.",
                     )
-                    continue
 
-                tool_calls_made.append(tool_name)
-                if city_key:
-                    seen_calls.add(dedup_key)
+                messages.append(ai_message)
+                pending_calls = getattr(ai_message, "tool_calls", None) or []
 
-                tool_msg, parsed = self._execute_tool_call(tool_call)
-                messages.append(tool_msg)
-                if parsed is not None:
-                    tool_results.append(parsed)
+                if not pending_calls:
+                    reply_text = sanitize_output(
+                        _extract_text_content(getattr(ai_message, "content", "")),
+                        secrets=known_secrets,
+                    )
+                    if not reply_text:
+                        reply_text = "I'm sorry, I couldn't generate a weather response. Please try again."
+                    return ChatResponse(
+                        reply=reply_text,
+                        tool_calls_made=tool_calls_made,
+                        tool_results=tool_results,
+                    )
+
+                if remaining_tool_budget <= 0:
+                    return ChatResponse(
+                        reply=(
+                            "I reached the maximum number of weather tool lookups allowed for a single "
+                            "request. Please ask a more specific weather question."
+                        ),
+                        tool_calls_made=tool_calls_made,
+                        tool_results=tool_results,
+                        error="Tool execution limit reached.",
+                    )
+
+                for tool_call in pending_calls:
+                    if remaining_tool_budget <= 0:
+                        break
+                    remaining_tool_budget -= 1
+
+                    tool_name = str(tool_call.get("name", ""))
+                    tool_call_id = str(tool_call.get("id") or f"call_{tool_name}")
+                    raw_args = tool_call.get("args")
+                    city_key = (
+                        str(raw_args.get("city", "")).strip().lower()
+                        if isinstance(raw_args, dict)
+                        else ""
+                    )
+                    dedup_key = (tool_name, city_key)
+
+                    if city_key and dedup_key in seen_calls:
+                        messages.append(
+                            ToolMessage(
+                                content=json.dumps(
+                                    {
+                                        "status": "error",
+                                        "error": "Duplicate weather lookup skipped; use the data already retrieved.",
+                                    }
+                                ),
+                                tool_call_id=tool_call_id,
+                                name=tool_name,
+                            )
+                        )
+                        continue
+
+                    tool_calls_made.append(tool_name)
+                    if city_key:
+                        seen_calls.add(dedup_key)
+
+                    tool_msg, parsed = self._execute_tool_call(tool_call)
+                    messages.append(tool_msg)
+                    if parsed is not None:
+                        tool_results.append(parsed)

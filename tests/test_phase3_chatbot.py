@@ -269,7 +269,7 @@ class TestWeatherChatbotOrchestration(unittest.TestCase):
         )
 
         bot = WeatherChatbot(llm=fake_llm)
-        response = bot.chat("Run a shell command")
+        response = bot.chat("What is the weather in Austin?")
 
         self.assertEqual(response.tool_calls_made, ["run_shell_command"])
         self.assertEqual(response.tool_results, [])
@@ -297,23 +297,24 @@ class TestWeatherChatbotOrchestration(unittest.TestCase):
             description="clear sky",
             units="imperial",
         )
+        cities = ["Austin", "Dallas", "Houston", "Denver"]
         infinite_tool_calls = [
             AIMessage(
                 content="",
                 tool_calls=[
                     {
                         "name": "get_current_weather",
-                        "args": {"city": "Austin"},
+                        "args": {"city": city},
                         "id": f"call_{i}",
                         "type": "tool_call",
                     }
                 ],
             )
-            for i in range(4)
+            for i, city in enumerate(cities)
         ]
 
         bot = WeatherChatbot(llm=FakeBoundLLM(infinite_tool_calls), max_tool_calls=2)
-        response = bot.chat("Loop weather lookups")
+        response = bot.chat("Compare weather in Austin, Dallas, Houston, and Denver")
 
         self.assertEqual(len(response.tool_calls_made), 2)
         self.assertEqual(response.error, "Tool execution limit reached.")

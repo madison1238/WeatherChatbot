@@ -1,0 +1,9 @@
+
+streamlit
+langchain
+langchain-xai
+langchain-core
+requests
+python-dotenv
+pydantic
+

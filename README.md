@@ -144,20 +144,18 @@ All unit, security, and Streamlit UI tests use mocked LLM and HTTP responses so 
 python -m unittest discover -s tests -v
 ```
 
-*(If running without activating `venv`, use `venv/bin/python -m unittest discover -s tests -v`.)*
+_(If running without activating `venv`, use `venv/bin/python -m unittest discover -s tests -v`.)_
 
 ---
 
-## Security Protections & Known Limitations
+## Security Protections
 
-### Security Controls
+- **Credential Protection:** API keys are loaded from `.env` using `python-dotenv`, stored using Pydantic's `SecretStr`, and excluded from version control through `.gitignore`. Sensitive values are excluded from error messages and tracebacks. `sanitize_output()` redacts known credentials and common API-key query parameters.
 
-- **Credential Protection**: Keys are loaded from `.env` via `python-dotenv`, stored in `pydantic.SecretStr`, excluded from Git via `.gitignore`, and never included in error messages or tracebacks. `sanitize_output()` redacts known secrets and `appid=`/`api_key=`/`xai_api_key=` parameters.
-- **Deterministic Pre-LLM Filtering**: `validate_user_input()` rejects empty, oversized (`> 500` chars), malformed/URL/script inputs, prompt injections, secret-extraction attempts, and off-topic requests before calling Grok.
-- **Tool Authorization & Validation**: Only `get_current_weather` and `get_weather_forecast` are registered. All tool arguments are validated with Pydantic and `validate_tool_call()`, and duplicate `(tool_name, city)` lookups within a turn are skipped.
-- **Resource Limits**: `SessionRateLimiter` caps requests at `30` per session, `MAX_TOOL_CALLS_PER_TURN = 5` bounds tool loops, and `MAX_HISTORY_MESSAGES = 20` bounds conversation context.
+- **Deterministic Pre-LLM Filtering:** `validate_user_input()` validates requests before they reach Grok. It rejects empty or oversized inputs (over 500 characters), malformed or suspicious inputs, URL/script payloads, common prompt-injection attempts, secret-extraction requests, and unrelated questions.
 
-### Known Limitations
+- **Restricted Tool Access:** The chatbot is limited to two authorized LangChain tools: `get_current_weather` and `get_weather_forecast`. Tool arguments are validated using Pydantic and `validate_tool_call()`. Unauthorized tool calls are rejected, and duplicate lookups within a single turn are prevented.
 
-- Deterministic regex/heuristic filtering cannot guarantee 100% detection of novel, heavily obfuscated, or multi-turn adversarial prompt injections; it serves as one layer alongside Grok's system prompt, strict 2-tool binding, argument validation, and output sanitization.
-- `SessionRateLimiter` tracks request counts in memory per Streamlit session rather than across restarts or multiple users.
+- **Resource Protection:** `SessionRateLimiter` limits requests to 30 per Streamlit session. `MAX_TOOL_CALLS_PER_TURN = 5` bounds tool execution, while `MAX_HISTORY_MESSAGES = 20` limits the conversation history sent to Grok.
+
+- **Safe Error Handling & Output Sanitization:** API and model failures produce user-friendly error messages rather than exposing credentials, internal configuration, or stack traces. Model-generated responses are passed through output sanitization before being displayed.
